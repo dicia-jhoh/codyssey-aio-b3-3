@@ -61,7 +61,8 @@ DEFAULT_RULES: Tuple[MaskRule, ...] = (
         "secret_assignment",
         r"""(\b[\w.-]*(?:api[_-]?key|secret|token|passw(?:or)?d|pwd)[\w.-]*['"]?[ \t]*[:=][ \t]*(['"]))"""
         # 값은 닫는 따옴표까지 통째로 — 빈칸 든 비밀번호(`"correct horse …"`)도 남김없이(OCR 2차)
-        r"""(?!\*\*\*MASKED)(?:(?!\2)[^\n]){6,}(?=\2)""",
+        # 역슬래시로 이스케이프한 따옴표(\")는 끝으로 보지 않는다(OCR 3차)
+        r"""(?!\*\*\*MASKED)(?:\\.|(?!\2)[^\\\n]){6,}(?=\2)""",
         re.IGNORECASE,
         keep_group=1,
     ),
@@ -72,7 +73,7 @@ DEFAULT_RULES: Tuple[MaskRule, ...] = (
         r"""^([+\- ]?[ \t]*(?:export[ \t]+)?[A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PWD)[A-Z0-9_]*"""
         r"""[ \t]*=[ \t]*)"""
         # 따옴표 값은 닫는 따옴표까지(빈칸 포함), 따옴표 없는 값은 빈칸 전까지(셸 문법과 같다)
-        r"""(?!['"]?\*\*\*MASKED)(?:"[^"\n]+"|'[^'\n]+'|[^\s'"]{4,})""",
+        r"""(?!['"]?\*\*\*MASKED)(?:"(?:\\.|[^"\\\n])+"|'(?:\\.|[^'\\\n])+'|[^\s'"]{4,})""",
         re.MULTILINE,
         keep_group=1,
     ),
