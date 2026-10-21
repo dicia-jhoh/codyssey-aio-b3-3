@@ -7,7 +7,7 @@ import os
 import sys
 from typing import Mapping, Optional, Sequence
 
-from . import console, generate
+from . import console, generate, safe_mode
 from .ai_client import (
     DEFAULT_MAX_TOKENS,
     DEFAULT_MODEL,
@@ -67,6 +67,32 @@ def build_parser() -> argparse.ArgumentParser:
         help="변경 이유·요구사항 메모 — diff 만으로 안 보이는 배경을 AI 에 함께 넘긴다",
     )
 
+    safe = common.add_argument_group("민감정보 보호(safe-mode)")
+    safe.add_argument(
+        "--safe-mode",
+        action="store_true",
+        help="보내기 전에 키·토큰·이메일 등을 가리고 diff 를 상한까지만 보낸다",
+    )
+    safe.add_argument(
+        "--max-files",
+        type=int,
+        metavar="N",
+        help=f"safe-mode 전송 파일 상한(기본 {safe_mode.DEFAULT_MAX_FILES})",
+    )
+    safe.add_argument(
+        "--max-lines",
+        type=int,
+        metavar="N",
+        help=f"safe-mode 전송 diff 줄 상한(기본 {safe_mode.DEFAULT_MAX_LINES})",
+    )
+    safe.add_argument(
+        "--mask-pattern",
+        action="append",
+        default=[],
+        metavar="REGEX",
+        help="safe-mode 에 더할 마스킹 정규식(여러 번 줄 수 있다)",
+    )
+
     out = common.add_argument_group("출력 옵션")
     out.add_argument(
         "--plain",
@@ -102,6 +128,21 @@ def params_from_args(parser: argparse.ArgumentParser, args: argparse.Namespace) 
         parser.error("--timeout 은 0 보다 커야 합니다")
     if not args.model.strip() or "/" in args.model:
         parser.error("--model 은 `gemini-flash-lite-latest` 같은 모델 이름 하나로 주세요")
+    safe_only = [
+        name
+        for name, value in (
+            ("--max-files", args.max_files),
+            ("--max-lines", args.max_lines),
+            ("--mask-pattern", args.mask_pattern),
+        )
+        if value
+    ]
+    if safe_only and not args.safe_mode:
+        # 받고도 안 쓰면 사용자는 먹은 줄 안다 — 조용히 무시하지 않고 막는다.
+        parser.error(f"{', '.join(safe_only)} 는 --safe-mode 와 함께 써야 합니다")
+    for name, value in (("--max-files", args.max_files), ("--max-lines", args.max_lines)):
+        if value is not None and value <= 0:
+            parser.error(f"{name} 는 1 이상으로 주세요")
     return GenerationParams(
         model=args.model.strip(),
         temperature=args.temperature,
@@ -162,8 +203,12 @@ def main(
         console.info(NO_CHANGES[args.command])
         return EXIT_OK
 
-    diff_text = changes.diff
-    changed = changed_paths_from_diff(diff_text)
+    try:
+        diff_text = prepare_diff(changes.diff, args)
+    except ValueError as exc:
+        console.error(str(exc))
+        return EXIT_FAIL
+    changed = changed_paths_from_diff(changes.diff)
     note = args.context.strip() if args.context else None
     if args.command == "pr":
         prompt = pr_prompt(changes, diff_text, note=note)
@@ -201,6 +246,40 @@ def main(
     report_check(outcome)
     print_blocks(blocks, plain=args.plain)
     return EXIT_OK
+
+
+def safe_policy(args: argparse.Namespace) -> safe_mode.SafePolicy:
+    custom = safe_mode.compile_custom_rules(args.mask_pattern)
+    return safe_mode.SafePolicy(
+        max_files=args.max_files or safe_mode.DEFAULT_MAX_FILES,
+        max_lines=args.max_lines or safe_mode.DEFAULT_MAX_LINES,
+        rules=safe_mode.DEFAULT_RULES + custom,
+    )
+
+
+def prepare_diff(diff: str, args: argparse.Namespace) -> str:
+    """safe-mode 면 가리고 자른 diff, 아니면 원본 + 위험 신호 경고."""
+    if args.safe_mode:
+        policy = safe_policy(args)
+        text, report = safe_mode.apply(diff, policy)
+        console.info(f"safe-mode: 마스킹 {report.masked_total}건 ({report.masked_summary()})")
+        console.info(
+            f"safe-mode: 파일 {report.files_sent}/{report.files_total}개 · "
+            f"diff {report.lines_sent}/{report.lines_total}줄 전송 "
+            f"(상한 파일 {policy.max_files}개 · {policy.max_lines}줄)"
+        )
+        return text
+    found = safe_mode.scan(diff)
+    if found:
+        summary = ", ".join(f"{k} {v}" for k, v in found.items())
+        console.warn(
+            f"diff 에 민감정보로 보이는 값 {sum(found.values())}건({summary})이 그대로 전송됩니다 "
+            "— --safe-mode 를 권장합니다"
+        )
+    lines = len(diff.splitlines())
+    if lines > safe_mode.LARGE_DIFF_LINES:
+        console.warn(f"diff 가 {lines}줄로 큽니다 — 토큰(비용)이 늘어납니다. --safe-mode 로 상한을 거세요")
+    return diff
 
 
 def report_calls(client: AIClient) -> None:

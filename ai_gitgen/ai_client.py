@@ -148,6 +148,8 @@ def describe_http_error(exc: urllib.error.HTTPError) -> str:
         detail = str(body.get("error", {}).get("message", "")).strip()
     except Exception:  # 본문이 JSON 이 아니어도 상태 코드로 설명한다
         detail = ""
+    finally:
+        exc.close()  # HTTPError 도 응답 연결을 들고 있다 — 다 읽었으면 닫는다
     code = exc.code
     lowered = detail.lower()
     if code in (401, 403) or "api key" in lowered:
