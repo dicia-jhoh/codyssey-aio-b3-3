@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import sys
 from typing import Mapping, Optional, Sequence
@@ -140,12 +141,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def params_from_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> GenerationParams:
     """옵션 범위를 검사한다. 틀리면 parser.error → 종료 코드 2."""
-    if not 0.0 <= args.temperature <= 2.0:
+    if not math.isfinite(args.temperature) or not 0.0 <= args.temperature <= 2.0:
         parser.error("--temperature 는 0 이상 2 이하로 주세요")
     if args.max_tokens <= 0:
         parser.error("--max-tokens 는 1 이상으로 주세요")
-    if args.timeout <= 0:
-        parser.error("--timeout 은 0 보다 커야 합니다")
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("--timeout 은 0 보다 큰 유한한 숫자로 주세요")
     if not args.model.strip() or "/" in args.model:
         parser.error("--model 은 `gemini-flash-lite-latest` 같은 모델 이름 하나로 주세요")
     if args.config and args.no_config:
@@ -200,16 +201,6 @@ def main(
         # 받고도 안 쓰면 사용자는 먹은 줄 안다 — 조용히 무시하지 않고 막는다.
         parser.error(f"{', '.join(safe_only)} 는 --safe-mode 와 함께 써야 합니다")
 
-    api_key = ""
-    if not args.dry_run:  # 미리보기는 호출을 안 하니 키가 없어도 된다
-        try:
-            api_key = read_api_key(env)
-        except MissingKeyError as exc:
-            console.error(str(exc))
-            print('## 예) export AI_API_KEY="YOUR_KEY"', file=sys.stderr)
-            print('## Windows PowerShell 예) $env:AI_API_KEY="YOUR_KEY"', file=sys.stderr)
-            return EXIT_FAIL
-
     try:
         changes = collect(cwd, base=args.base if args.command == "pr" else None)
     except GitError as exc:
@@ -230,6 +221,17 @@ def main(
             )
         console.info(NO_CHANGES[args.command])
         return EXIT_OK
+
+    # 키는 「부를 일이 있을 때」만 확인한다 — 변경이 없으면 키 없이도 위에서 정상 종료.
+    api_key = ""
+    if not args.dry_run:  # 미리보기는 호출을 안 하니 키가 없어도 된다
+        try:
+            api_key = read_api_key(env)
+        except MissingKeyError as exc:
+            console.error(str(exc))
+            print('## 예) export AI_API_KEY="YOUR_KEY"', file=sys.stderr)
+            print('## Windows PowerShell 예) $env:AI_API_KEY="YOUR_KEY"', file=sys.stderr)
+            return EXIT_FAIL
 
     report_config(cfg)
     try:
