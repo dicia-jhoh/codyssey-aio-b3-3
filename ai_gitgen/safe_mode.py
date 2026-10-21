@@ -161,7 +161,8 @@ def limit(diff: str, max_files: int, max_lines: int) -> Tuple[str, int, int, int
     if omitted_files > 0 or omitted_lines > 0:
         if text and not text.endswith("\n"):
             text += "\n"
-        text += f"... (safe-mode: 파일 {omitted_files}개·{omitted_lines}줄 생략)\n"
+        whole = f", 통째로 빠진 파일 {omitted_files}개" if omitted_files > 0 else ""
+        text += f"... (safe-mode 상한: 이 뒤 {omitted_lines}줄 생략{whole})\n"
     return text, len(chunks), len(kept), total_lines, used
 
 
