@@ -7,7 +7,7 @@ import os
 import sys
 from typing import Mapping, Optional, Sequence
 
-from . import console, generate, safe_mode
+from . import config, console, generate, safe_mode
 from .ai_client import (
     DEFAULT_MAX_TOKENS,
     DEFAULT_MODEL,
@@ -22,7 +22,15 @@ from .ai_client import (
 )
 from .git_collect import GitChanges, GitError, changed_paths_from_diff, collect
 from .prompts import Prompt, commit_prompt, pr_prompt
-from .validate import check_commit, check_pr, fix_commit, fix_pr, parse_commit, parse_pr
+from .validate import (
+    check_commit,
+    check_pr,
+    fix_commit,
+    fix_pr,
+    normalize_type,
+    parse_commit,
+    parse_pr,
+)
 
 EXIT_OK = 0
 EXIT_FAIL = 1
@@ -93,6 +101,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="safe-mode 에 더할 마스킹 정규식(여러 번 줄 수 있다)",
     )
 
+    team = common.add_argument_group("팀 컨벤션(.ai-gitgen.json)")
+    team.add_argument(
+        "--config",
+        metavar="PATH",
+        help=f"컨벤션 설정 파일(생략 = 저장소 루트의 {config.DEFAULT_FILE}, 없으면 기본 규칙)",
+    )
+    team.add_argument(
+        "--no-config",
+        action="store_true",
+        help="설정 파일을 읽지 않고 기본 규칙만 쓴다(적용 전/후 비교용)",
+    )
+
     out = common.add_argument_group("출력 옵션")
     out.add_argument(
         "--plain",
@@ -128,18 +148,8 @@ def params_from_args(parser: argparse.ArgumentParser, args: argparse.Namespace) 
         parser.error("--timeout 은 0 보다 커야 합니다")
     if not args.model.strip() or "/" in args.model:
         parser.error("--model 은 `gemini-flash-lite-latest` 같은 모델 이름 하나로 주세요")
-    safe_only = [
-        name
-        for name, value in (
-            ("--max-files", args.max_files),
-            ("--max-lines", args.max_lines),
-            ("--mask-pattern", args.mask_pattern),
-        )
-        if value
-    ]
-    if safe_only and not args.safe_mode:
-        # 받고도 안 쓰면 사용자는 먹은 줄 안다 — 조용히 무시하지 않고 막는다.
-        parser.error(f"{', '.join(safe_only)} 는 --safe-mode 와 함께 써야 합니다")
+    if args.config and args.no_config:
+        parser.error("--config 와 --no-config 는 함께 쓸 수 없습니다")
     for name, value in (("--max-files", args.max_files), ("--max-lines", args.max_lines)):
         if value is not None and value <= 0:
             parser.error(f"{name} 는 1 이상으로 주세요")
@@ -172,6 +182,24 @@ def main(
     params = params_from_args(parser, args)
     cwd = cwd or os.getcwd()
 
+    try:
+        cfg = config.Config() if args.no_config else config.load(cwd, args.config)
+    except config.ConfigError as exc:
+        console.error(f"설정 파일 오류: {exc}")
+        return EXIT_FAIL
+    safe_only = [
+        name
+        for name, value in (
+            ("--max-files", args.max_files),
+            ("--max-lines", args.max_lines),
+            ("--mask-pattern", args.mask_pattern),
+        )
+        if value
+    ]
+    if safe_only and not (args.safe_mode or cfg.safe.enabled):
+        # 받고도 안 쓰면 사용자는 먹은 줄 안다 — 조용히 무시하지 않고 막는다.
+        parser.error(f"{', '.join(safe_only)} 는 --safe-mode 와 함께 써야 합니다")
+
     api_key = ""
     if not args.dry_run:  # 미리보기는 호출을 안 하니 키가 없어도 된다
         try:
@@ -203,36 +231,47 @@ def main(
         console.info(NO_CHANGES[args.command])
         return EXIT_OK
 
+    report_config(cfg)
     try:
-        diff_text = prepare_diff(changes.diff, args)
+        diff_text = prepare_diff(changes.diff, args, cfg)
     except ValueError as exc:
         console.error(str(exc))
         return EXIT_FAIL
     changed = changed_paths_from_diff(changes.diff)
     note = args.context.strip() if args.context else None
+    conv = cfg.convention
+    style = {"types": conv.commit_types, "style_rules": conv.rules} if conv.commit_types else {"style_rules": conv.rules}
     if args.command == "pr":
-        prompt = pr_prompt(changes, diff_text, note=note)
+        prompt = pr_prompt(changes, diff_text, note=note, **style)
     else:
-        prompt = commit_prompt(changes, diff_text, note=note)
+        prompt = commit_prompt(changes, diff_text, note=note, **style)
 
     if args.dry_run:
         print_prompt(prompt)
         console.info("--dry-run: AI API 를 호출하지 않았습니다 (호출 횟수 0회)")
         return EXIT_OK
 
+    types = conv.commit_types
     client = AIClient(api_key, params, **({"transport": transport} if transport else {}))
     try:
         if args.command == "pr":
-            pr_outcome = generate.run(client, prompt, parse=parse_pr, check=check_pr, fix=fix_pr)
+            pr_outcome = generate.run(
+                client,
+                prompt,
+                parse=lambda t: _with_type(parse_pr(t), types),
+                check=lambda p: check_pr(p, types),
+                fix=lambda p: fix_pr(p, types),
+            )
             outcome: generate.Outcome = pr_outcome
-            blocks = [("PR Title", pr_outcome.value.title), ("PR Body", pr_outcome.value.render_body())]
+            body = pr_outcome.value.render_body(conv.pr_checklist)
+            blocks = [("PR Title", pr_outcome.value.title), ("PR Body", body)]
         else:
             commit_outcome = generate.run(
                 client,
                 prompt,
-                parse=parse_commit,
-                check=lambda m: check_commit(m, changed),
-                fix=lambda m: fix_commit(m, changed),
+                parse=lambda t: _with_type(parse_commit(t), types),
+                check=lambda m: check_commit(m, changed, types),
+                fix=lambda m: fix_commit(m, changed, types),
             )
             outcome = commit_outcome
             blocks = [("Commit Message", commit_outcome.value.render())]
@@ -248,19 +287,40 @@ def main(
     return EXIT_OK
 
 
-def safe_policy(args: argparse.Namespace) -> safe_mode.SafePolicy:
-    custom = safe_mode.compile_custom_rules(args.mask_pattern)
+def _with_type(value, types):
+    """파싱 직후 대소문자만 다른 타입을 맞춘다(호출 낭비 없이)."""
+    value.title = normalize_type(value.title, types)
+    return value
+
+
+def report_config(cfg: config.Config) -> None:
+    for warning in cfg.warnings:
+        console.warn(warning)
+    if cfg.path:
+        conv = cfg.convention
+        console.info(
+            f"팀 컨벤션 적용: {os.path.basename(cfg.path)} "
+            f"(커밋 타입 {len(conv.commit_types) or '기본'}{'종' if conv.commit_types else ''} · "
+            f"규칙 {len(conv.rules)}개 · PR 체크리스트 {len(conv.pr_checklist)}개)"
+        )
+
+
+def safe_policy(args: argparse.Namespace, cfg: Optional[config.Config] = None) -> safe_mode.SafePolicy:
+    """우선순위: 명령줄 옵션 > 설정 파일 > 기본값(10개·200줄). 정규식은 기본 + 설정 + 명령줄을 모두 쓴다."""
+    settings = cfg.safe if cfg else config.SafeSettings()
+    custom = safe_mode.compile_custom_rules(settings.mask_patterns, prefix="config")
+    custom += safe_mode.compile_custom_rules(args.mask_pattern)
     return safe_mode.SafePolicy(
-        max_files=args.max_files or safe_mode.DEFAULT_MAX_FILES,
-        max_lines=args.max_lines or safe_mode.DEFAULT_MAX_LINES,
+        max_files=args.max_files or settings.max_files or safe_mode.DEFAULT_MAX_FILES,
+        max_lines=args.max_lines or settings.max_lines or safe_mode.DEFAULT_MAX_LINES,
         rules=safe_mode.DEFAULT_RULES + custom,
     )
 
 
-def prepare_diff(diff: str, args: argparse.Namespace) -> str:
+def prepare_diff(diff: str, args: argparse.Namespace, cfg: Optional[config.Config] = None) -> str:
     """safe-mode 면 가리고 자른 diff, 아니면 원본 + 위험 신호 경고."""
-    if args.safe_mode:
-        policy = safe_policy(args)
+    if args.safe_mode or (cfg is not None and cfg.safe.enabled):
+        policy = safe_policy(args, cfg)
         text, report = safe_mode.apply(diff, policy)
         console.info(f"safe-mode: 마스킹 {report.masked_total}건 ({report.masked_summary()})")
         console.info(
