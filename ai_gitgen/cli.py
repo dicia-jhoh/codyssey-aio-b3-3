@@ -4,17 +4,25 @@ from __future__ import annotations
 
 import argparse
 import os
-from typing import Optional, Sequence
+import sys
+from typing import Mapping, Optional, Sequence
 
-from . import console
+from . import console, generate
 from .ai_client import (
     DEFAULT_MAX_TOKENS,
     DEFAULT_MODEL,
     DEFAULT_TEMPERATURE,
     DEFAULT_TIMEOUT,
+    AIClient,
+    AIError,
     GenerationParams,
+    MissingKeyError,
+    Transport,
+    read_api_key,
 )
-from .git_collect import GitChanges, GitError, collect
+from .git_collect import GitChanges, GitError, changed_paths_from_diff, collect
+from .prompts import Prompt, commit_prompt
+from .validate import check_commit, fix_commit, parse_commit
 
 EXIT_OK = 0
 EXIT_FAIL = 1
@@ -53,9 +61,26 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"응답을 기다릴 최대 초(기본 {DEFAULT_TIMEOUT:g})",
     )
 
+    out = common.add_argument_group("출력 옵션")
+    out.add_argument(
+        "--plain",
+        action="store_true",
+        help="머리줄·구분선 없이 결과 글만 출력(파일로 저장·git commit -F 에 넘길 때)",
+    )
+    out.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="미전송 — AI 에 보낼 프롬프트만 보여 주고 끝(키 없어도 됨, 호출 0회)",
+    )
+
     sub = parser.add_subparsers(dest="command", metavar="{commit,pr}")
     sub.required = True
-    sub.add_parser("commit", parents=[common], help="커밋 메시지 초안 생성")
+    commit = sub.add_parser("commit", parents=[common], help="커밋 메시지 초안 생성")
+    commit.add_argument(
+        "--staged",
+        action="store_true",
+        help="스테이지한 변경(git add 한 것)만 보고 쓴다(생략 = 스테이지 + 작업 폴더 전부)",
+    )
     pr = sub.add_parser("pr", parents=[common], help="PR 제목·본문 초안 생성")
     pr.add_argument("--base", default="main", help="PR 이 합쳐질 브랜치(기본 main)")
     return parser
@@ -85,16 +110,35 @@ def report_collected(changes: GitChanges) -> None:
     console.info(f"Git diff 수집 완료: {changes.diff_line_count}줄")
 
 
-def main(argv: Optional[Sequence[str]] = None, cwd: Optional[str] = None) -> int:
+def main(
+    argv: Optional[Sequence[str]] = None,
+    cwd: Optional[str] = None,
+    env: Optional[Mapping[str, str]] = None,
+    transport: Optional[Transport] = None,
+) -> int:
+    """종료 코드: 0 성공·변경 없음, 1 실패(git·키·API), 2 옵션 오류(argparse)."""
     parser = build_parser()
     args = parser.parse_args(argv)
-    params_from_args(parser, args)
+    params = params_from_args(parser, args)
     cwd = cwd or os.getcwd()
+
+    api_key = ""
+    if not args.dry_run:  # 미리보기는 호출을 안 하니 키가 없어도 된다
+        try:
+            api_key = read_api_key(env)
+        except MissingKeyError as exc:
+            console.error(str(exc))
+            print('## 예) export AI_API_KEY="YOUR_KEY"', file=sys.stderr)
+            print('## Windows PowerShell 예) $env:AI_API_KEY="YOUR_KEY"', file=sys.stderr)
+            return EXIT_FAIL
+
     try:
         changes = collect(cwd, base=args.base if args.command == "pr" else None)
     except GitError as exc:
         console.error(str(exc))
         return EXIT_FAIL
+    if getattr(args, "staged", False):
+        changes = changes.only_staged()
     if args.command == "pr":
         console.info(f"현재 브랜치: {changes.branch or '(브랜치 없음 — detached HEAD)'}")
     report_collected(changes)
@@ -108,4 +152,73 @@ def main(argv: Optional[Sequence[str]] = None, cwd: Optional[str] = None) -> int
             )
         console.info(NO_CHANGES[args.command])
         return EXIT_OK
+
+    if args.command == "pr":
+        console.error("pr 명령은 아직 준비 중입니다(feature/pr-cmd 에서 구현).")
+        return EXIT_FAIL
+
+    diff_text = changes.diff
+    changed = changed_paths_from_diff(diff_text)
+    prompt = commit_prompt(changes, diff_text)
+
+    if args.dry_run:
+        print_prompt(prompt)
+        console.info("--dry-run: AI API 를 호출하지 않았습니다 (호출 횟수 0회)")
+        return EXIT_OK
+
+    client = AIClient(api_key, params, **({"transport": transport} if transport else {}))
+    try:
+        outcome = generate.run(
+            client,
+            prompt,
+            parse=parse_commit,
+            check=lambda m: check_commit(m, changed),
+            fix=lambda m: fix_commit(m, changed),
+        )
+    except AIError as exc:
+        console.error(f"AI API 호출 실패: {exc}")
+        report_calls(client)
+        return EXIT_FAIL
+
+    console.done("커밋 메시지 생성 완료")
+    report_calls(client)
+    report_check(outcome)
+    blocks = [("Commit Message", outcome.value.render())]
+    print_blocks(blocks, plain=args.plain)
     return EXIT_OK
+
+
+def report_calls(client: AIClient) -> None:
+    tokens = ""
+    if client.prompt_tokens or client.output_tokens:
+        tokens = f" · 토큰 입력 {client.prompt_tokens} / 출력 {client.output_tokens}"
+    console.info(f"AI API 호출 횟수: {client.calls}회 (이번 실행 상한 {generate.MAX_CALLS}회){tokens}")
+
+
+def report_check(outcome: "generate.Outcome") -> None:
+    how = "후처리 적용" if outcome.postprocessed else ("재생성 후 통과" if outcome.regenerated else "통과")
+    console.info(f"형식 검사: {how}")
+    for warning in outcome.check.warnings:
+        console.warn(warning)
+
+
+def print_blocks(blocks: "list[tuple[str, str]]", plain: bool) -> None:
+    """결과물만 stdout 으로. 구분선으로 섹션을 나눠 복사할 범위가 보이게 한다."""
+    if plain:
+        print("\n\n".join(text for _, text in blocks))
+        return
+    print()
+    for title, text in blocks:
+        print(console.section(title))
+        print(text)
+        print()
+    print(console.rule())
+
+
+def print_prompt(prompt: Prompt) -> None:
+    print(console.section("System Instruction"))
+    print(prompt.system)
+    print()
+    print(console.section("User Prompt"))
+    print(prompt.user)
+    print(console.rule())

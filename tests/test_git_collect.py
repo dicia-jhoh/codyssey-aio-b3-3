@@ -16,13 +16,16 @@ from ai_gitgen.git_collect import (
     ensure_repo_root,
     parse_status,
 )
+from tests.fakes import FAKE_KEY, FakeTransport
 from tests.helpers import TempRepo, git, write
 
 
-def run_cli(argv, cwd):
+def run_cli(argv, cwd, transport=None, env=None):
+    """main() 을 직접 부른다. 가짜 키·가짜 전송층(응답 없음 = 호출되면 실패)이 기본."""
     out, err = io.StringIO(), io.StringIO()
+    env = {"AI_API_KEY": FAKE_KEY} if env is None else env
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = cli.main(argv, cwd=cwd)
+        code = cli.main(argv, cwd=cwd, env=env, transport=transport or FakeTransport())
     return code, out.getvalue(), err.getvalue()
 
 
@@ -126,7 +129,7 @@ class CliCollectTest(unittest.TestCase):
     def test_collect_summary_lines(self):
         with TempRepo() as repo:
             write(repo, "app.py", "def hello():\n    return 'hello'\n")
-            code, _, err = run_cli(["pr"], repo)
+            code, _, err = run_cli(["pr", "--dry-run"], repo)
         self.assertIn("[INFO] 현재 브랜치: main", err)
         self.assertIn("[INFO] Git status 수집 완료: 1개 파일 변경 감지", err)
         self.assertRegex(err, r"\[INFO\] Git diff 수집 완료: \d+줄")

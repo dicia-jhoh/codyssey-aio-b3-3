@@ -82,6 +82,8 @@ class AIClient:
         self._transport = transport
         self.api_root = (api_root or os.environ.get(BASE_ENV) or API_ROOT).rstrip("/")
         self.calls = 0
+        self.prompt_tokens = 0  # 이번 실행 누적 — 비용 감각용(무료 할당량도 토큰으로 센다)
+        self.output_tokens = 0
 
     # ① 요청 만들기 -----------------------------------------------------------
     def build_request(self, system: str, user: str) -> urllib.request.Request:
@@ -122,7 +124,10 @@ class AIClient:
             payload = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise AIError("응답을 JSON 으로 읽지 못했습니다(서버 응답 형식 오류).") from exc
-        return parse_response(payload, self.params.max_tokens)
+        result = parse_response(payload, self.params.max_tokens)
+        self.prompt_tokens += result.prompt_tokens or 0
+        self.output_tokens += result.output_tokens or 0
+        return result
 
     def _timeout_message(self) -> str:
         return (
