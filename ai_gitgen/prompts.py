@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import List, Optional
 
@@ -36,7 +37,13 @@ def _status_block(changes: GitChanges) -> str:
     return "\n".join(lines) or "- (작업 폴더 변경 없음 — 아래 diff 는 브랜치의 커밋분)"
 
 
+def fence_safe(text: str) -> str:
+    """diff 안의 `</diff>` 가 데이터 경계를 일찍 닫지 못하게 무해한 꼴로 바꾼다."""
+    return re.sub(r"</(diff)>", r"<\\/\1>", text, flags=re.IGNORECASE)  # </diff> → <\/diff>
+
+
 def _facts(changes: GitChanges, diff_text: str, note: Optional[str]) -> str:
+    diff_text = fence_safe(diff_text)
     parts = [
         f"[브랜치]\n{changes.branch or '(없음)'}",
         f"[변경 파일 — git status]\n{_status_block(changes)}",
