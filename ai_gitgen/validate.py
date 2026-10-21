@@ -84,13 +84,15 @@ def _type_head(title: str) -> str:
 
 
 def normalize_type(title: str, types: Sequence[str]) -> str:
-    """대소문자만 다른 타입(`feat:` ↔ `Feat:`)은 호출을 더 쓰지 않고 바로 맞춘다."""
+    """대소문자만 다른 타입(`feat:` ↔ `Feat:`)은 호출을 더 쓰지 않고 바로 맞춘다.
+    스코프·느낌표(`feat(cli)!:`)는 그대로 둔다 — 타입 글자만 바꾼다."""
     head = _type_head(title)
     if not types or not head or head in types:
         return title
     for t in types:
         if t.lower() == head.lower():
-            return f"{t}: {title.split(':', 1)[1].strip()}"
+            stripped = title.lstrip()
+            return t + stripped[len(head) :]
     return title
 
 
@@ -98,6 +100,14 @@ def type_problem(title: str, types: Sequence[str]) -> str:
     if not types or not title or _type_head(title) in types:
         return ""
     return f"제목이 `<타입>: <요약>` 꼴이 아니다 — 타입은 {', '.join(types)} 중 하나"
+
+
+def fallback_title(types: Sequence[str] = ()) -> str:
+    """제목이 아예 비었을 때 마지막 수단. 컨벤션이 있으면 그 목록 안의 타입(Chore 우선)을 쓴다."""
+    if not types:
+        return "chore: 변경 사항 반영"
+    default = next((t for t in types if t.lower() == "chore"), types[0])
+    return f"{default}: 변경 사항 반영"
 
 
 def fix_type(title: str, types: Sequence[str]) -> str:
@@ -142,7 +152,7 @@ def cut(text: str, limit: int) -> str:
 
 def fix_commit(msg: CommitMessage, changed_paths: Sequence[str], types: Sequence[str] = ()) -> CommitMessage:
     """재생성 뒤에도 규칙을 어기면 마지막으로 강제로 맞춘다."""
-    title = cut(fix_type(msg.title, types), COMMIT_TITLE_MAX) or "chore: 변경 사항 반영"
+    title = cut(fix_type(msg.title, types), COMMIT_TITLE_MAX) or fallback_title(types)
     body = msg.body
     if body and not any(BULLET_RE.match(ln) for ln in body.split("\n")):
         if not _mentions_file(body, changed_paths):
@@ -249,5 +259,5 @@ def fix_pr(pr: PullRequest, types: Sequence[str] = ()) -> PullRequest:
         if lines and not any(BULLET_RE.match(ln) for ln in lines):
             lines = [f"- {ln.strip()}" for ln in lines]
         sections[name] = lines or [PLACEHOLDER]
-    title = cut(fix_type(pr.title, types), PR_TITLE_MAX) or "chore: 변경 사항 반영"
+    title = cut(fix_type(pr.title, types), PR_TITLE_MAX) or fallback_title(types)
     return PullRequest(title=title, sections=sections, order=list(PR_SECTIONS))
