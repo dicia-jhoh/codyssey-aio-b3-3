@@ -48,17 +48,20 @@ def build_parser() -> argparse.ArgumentParser:
         description="git 변경 사항으로 커밋 메시지·PR 초안을 만든다",
     )
     # 옵션은 commit·pr 둘 다 같아서 부모 파서 하나로 묶는다(명령 뒤에 쓴다: `commit --model …`).
+    # 원문 예시의 한 줄 대시 표기(-model·-temperature·-max-tokens·-safe-mode)도 같은 옵션으로 받는다.
     common = argparse.ArgumentParser(add_help=False)
     ai = common.add_argument_group("AI 호출 옵션")
-    ai.add_argument("--model", default=DEFAULT_MODEL, help=f"모델 이름(기본 {DEFAULT_MODEL})")
+    ai.add_argument("--model", "-model", default=DEFAULT_MODEL, help=f"모델 이름(기본 {DEFAULT_MODEL})")
     ai.add_argument(
         "--temperature",
+        "-temperature",
         type=float,
         default=DEFAULT_TEMPERATURE,
         help=f"무작위성 0~2 — 낮을수록 매번 비슷한 글(기본 {DEFAULT_TEMPERATURE})",
     )
     ai.add_argument(
         "--max-tokens",
+        "-max-tokens",
         type=int,
         default=DEFAULT_MAX_TOKENS,
         help=f"AI 가 쓸 수 있는 최대 출력 토큰 수(기본 {DEFAULT_MAX_TOKENS})",
@@ -79,6 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
     safe = common.add_argument_group("민감정보 보호(safe-mode)")
     safe.add_argument(
         "--safe-mode",
+        "-safe-mode",
         action="store_true",
         help="보내기 전에 키·토큰·이메일 등을 가리고 diff 를 상한까지만 보낸다",
     )

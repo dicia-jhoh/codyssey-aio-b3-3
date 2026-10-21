@@ -135,6 +135,10 @@ class CliOptionTest(unittest.TestCase):
         p = self.parse("pr", "--model", "gemini-2.5-flash", "--temperature", "1.2", "--max-tokens", "300")
         self.assertEqual((p.model, p.temperature, p.max_tokens), ("gemini-2.5-flash", 1.2, 300))
 
+    def test_single_dash_aliases_from_mission_text(self):
+        p = self.parse("commit", "-model", "m2", "-temperature", "0.9", "-max-tokens", "200")
+        self.assertEqual((p.model, p.temperature, p.max_tokens), ("m2", 0.9, 200))
+
     def test_out_of_range_exit_2(self):
         import contextlib
         import io
