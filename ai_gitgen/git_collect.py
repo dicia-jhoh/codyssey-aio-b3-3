@@ -84,6 +84,15 @@ class GitChanges:
     def has_diff(self) -> bool:
         return bool(self.diff.strip())
 
+    def only_staged(self) -> "GitChanges":
+        """`commit --staged`: 다음 `git commit` 에 실제로 들어갈 것(스테이지)만 남긴다."""
+        return GitChanges(
+            branch=self.branch,
+            files=[f for f in self.files if f.staged],
+            staged_diff=self.staged_diff,
+            base=self.base,
+        )
+
 
 def default_runner(args: Sequence[str], cwd: str) -> str:
     """git 을 실제로 실행하고 stdout 을 돌려준다. 실패하면 GitError."""
