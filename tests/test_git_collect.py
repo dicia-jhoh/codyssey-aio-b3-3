@@ -31,7 +31,7 @@ def run_cli(argv, cwd, transport=None, env=None):
 
 class ParseStatusTest(unittest.TestCase):
     def test_branch_and_codes(self):
-        text = '## feature/x...origin/feature/x [ahead 1]\nM  a.py\n M b.py\n?? "c d.txt"\nR  old.py -> new.py\n'
+        text = "## feature/x...origin/feature/x [ahead 1]\0M  a.py\0 M b.py\0?? c d.txt\0R  new.py\0old.py\0"
         branch, files = parse_status(text)
         self.assertEqual(branch, "feature/x")
         self.assertEqual([f.path for f in files], ["a.py", "b.py", "c d.txt", "new.py"])
@@ -41,12 +41,12 @@ class ParseStatusTest(unittest.TestCase):
         self.assertEqual(files[3].label, "이름 변경")
 
     def test_no_commits_yet(self):
-        branch, files = parse_status("## No commits yet on main\n")
+        branch, files = parse_status("## No commits yet on main\0")
         self.assertEqual(branch, "main")
         self.assertEqual(files, [])
 
     def test_detached_head(self):
-        branch, _ = parse_status("## HEAD (no branch)\n")
+        branch, _ = parse_status("## HEAD (no branch)\0")
         self.assertIsNone(branch)
 
 
