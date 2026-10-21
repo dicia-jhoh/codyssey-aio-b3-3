@@ -189,7 +189,10 @@ def main(
 
 
 def report_calls(client: AIClient) -> None:
-    console.info(f"AI API 호출 횟수: {client.calls}회 (이번 실행 상한 {generate.MAX_CALLS}회)")
+    tokens = ""
+    if client.prompt_tokens or client.output_tokens:
+        tokens = f" · 토큰 입력 {client.prompt_tokens} / 출력 {client.output_tokens}"
+    console.info(f"AI API 호출 횟수: {client.calls}회 (이번 실행 상한 {generate.MAX_CALLS}회){tokens}")
 
 
 def report_check(outcome: "generate.Outcome") -> None:
