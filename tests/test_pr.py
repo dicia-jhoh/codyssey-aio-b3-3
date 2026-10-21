@@ -77,6 +77,7 @@ class PrCommandTest(unittest.TestCase):
         self.assertEqual((code, fake.calls), (0, 1))
         self.assertIn("[INFO] 현재 브랜치: feature/greet", err)
         self.assertIn("[DONE] PR 초안 생성 완료", err)
+        self.assertIn("[INFO] main...HEAD 커밋분 포함: 1개 파일", err)
         self.assertIn("--- PR Title ---\nfeat: 인사말 변경\n\n--- PR Body ---\n## Why\n- 영어", out)
         user = fake.body()["contents"][0]["parts"][0]["text"]
         self.assertIn("main 브랜치에 합칠", user)

@@ -114,6 +114,9 @@ def report_collected(changes: GitChanges) -> None:
     """수집 결과를 [INFO] 로 보여 준다."""
     console.info(f"Git status 수집 완료: {len(changes.files)}개 파일 변경 감지")
     console.info(f"Git diff 수집 완료: {changes.diff_line_count}줄")
+    if changes.branch_diff:
+        files = len(changed_paths_from_diff(changes.branch_diff))
+        console.info(f"{changes.base}...HEAD 커밋분 포함: {files}개 파일 (작업 폴더 변경과 별도)")
 
 
 def main(
