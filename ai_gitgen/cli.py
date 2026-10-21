@@ -251,6 +251,14 @@ def main(
         prompt = pr_prompt(changes, diff_text, note=note, **style)
     else:
         prompt = commit_prompt(changes, diff_text, note=note, **style)
+    if args.safe_mode or cfg.safe.enabled:
+        # diff 만이 아니라 브랜치·파일 이름·--context 메모도 같은 규칙으로 가린다(OCR 2차).
+        # diff 부분은 이미 가려져 있어 다시 세지 않는다(규칙이 멱등).
+        user, extra = safe_mode.mask(prompt.user, safe_policy(args, cfg).rules)
+        if extra:
+            total = sum(extra.values())
+            console.info(f"safe-mode: 브랜치·파일 이름·--context 에서 추가 마스킹 {total}건")
+        prompt = Prompt(system=prompt.system, user=user)
 
     if args.dry_run:
         print_prompt(prompt)
