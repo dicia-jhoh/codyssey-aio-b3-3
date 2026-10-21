@@ -21,8 +21,8 @@ from .ai_client import (
     read_api_key,
 )
 from .git_collect import GitChanges, GitError, changed_paths_from_diff, collect
-from .prompts import Prompt, commit_prompt
-from .validate import check_commit, fix_commit, parse_commit
+from .prompts import Prompt, commit_prompt, pr_prompt
+from .validate import check_commit, check_pr, fix_commit, fix_pr, parse_commit, parse_pr
 
 EXIT_OK = 0
 EXIT_FAIL = 1
@@ -59,6 +59,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=DEFAULT_TIMEOUT,
         help=f"응답을 기다릴 최대 초(기본 {DEFAULT_TIMEOUT:g})",
+    )
+
+    ai.add_argument(
+        "--context",
+        metavar="TEXT",
+        help="변경 이유·요구사항 메모 — diff 만으로 안 보이는 배경을 AI 에 함께 넘긴다",
     )
 
     out = common.add_argument_group("출력 옵션")
@@ -108,6 +114,9 @@ def report_collected(changes: GitChanges) -> None:
     """수집 결과를 [INFO] 로 보여 준다."""
     console.info(f"Git status 수집 완료: {len(changes.files)}개 파일 변경 감지")
     console.info(f"Git diff 수집 완료: {changes.diff_line_count}줄")
+    if changes.branch_diff:
+        files = len(changed_paths_from_diff(changes.branch_diff))
+        console.info(f"{changes.base}...HEAD 커밋분 포함: {files}개 파일 (작업 폴더 변경과 별도)")
 
 
 def main(
@@ -153,13 +162,13 @@ def main(
         console.info(NO_CHANGES[args.command])
         return EXIT_OK
 
-    if args.command == "pr":
-        console.error("pr 명령은 아직 준비 중입니다(feature/pr-cmd 에서 구현).")
-        return EXIT_FAIL
-
     diff_text = changes.diff
     changed = changed_paths_from_diff(diff_text)
-    prompt = commit_prompt(changes, diff_text)
+    note = args.context.strip() if args.context else None
+    if args.command == "pr":
+        prompt = pr_prompt(changes, diff_text, note=note)
+    else:
+        prompt = commit_prompt(changes, diff_text, note=note)
 
     if args.dry_run:
         print_prompt(prompt)
@@ -168,22 +177,28 @@ def main(
 
     client = AIClient(api_key, params, **({"transport": transport} if transport else {}))
     try:
-        outcome = generate.run(
-            client,
-            prompt,
-            parse=parse_commit,
-            check=lambda m: check_commit(m, changed),
-            fix=lambda m: fix_commit(m, changed),
-        )
+        if args.command == "pr":
+            pr_outcome = generate.run(client, prompt, parse=parse_pr, check=check_pr, fix=fix_pr)
+            outcome: generate.Outcome = pr_outcome
+            blocks = [("PR Title", pr_outcome.value.title), ("PR Body", pr_outcome.value.render_body())]
+        else:
+            commit_outcome = generate.run(
+                client,
+                prompt,
+                parse=parse_commit,
+                check=lambda m: check_commit(m, changed),
+                fix=lambda m: fix_commit(m, changed),
+            )
+            outcome = commit_outcome
+            blocks = [("Commit Message", commit_outcome.value.render())]
     except AIError as exc:
         console.error(f"AI API 호출 실패: {exc}")
         report_calls(client)
         return EXIT_FAIL
 
-    console.done("커밋 메시지 생성 완료")
+    console.done("PR 초안 생성 완료" if args.command == "pr" else "커밋 메시지 생성 완료")
     report_calls(client)
     report_check(outcome)
-    blocks = [("Commit Message", outcome.value.render())]
     print_blocks(blocks, plain=args.plain)
     return EXIT_OK
 

@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import List, Sequence
 
-from .prompts import COMMIT_TITLE_MAX, COMMIT_TITLE_RECOMMENDED
+from .prompts import COMMIT_TITLE_MAX, COMMIT_TITLE_RECOMMENDED, PR_SECTIONS, PR_TITLE_MAX
 
 BULLET_RE = re.compile(r"^\s*[-*•]\s+\S")
 FENCE_RE = re.compile(r"^\s*```[\w-]*\s*$")
@@ -111,3 +111,92 @@ def fix_commit(msg: CommitMessage, changed_paths: Sequence[str]) -> CommitMessag
             files = ", ".join(changed_paths[:3]) or "(파일 정보 없음)"
             body = f"{body}\n\n- 변경 파일: {files}"
     return CommitMessage(title=title, body=body)
+
+
+# ---------------------------------------------------------------- PR ----
+
+PR_TITLE_RE = re.compile(r"^\s*(?:\*\*)?(?:TITLE|PR\s*Title|PR\s*제목|제목)(?:\*\*)?\s*[:：]\s*", re.IGNORECASE)
+# "## Why", "### Why (변경 배경)", "**What**", "Why:" 처럼 흔들려도 같은 머리글로 읽는다.
+HEADER_RE = re.compile(
+    r"^\s*(?:#{1,6}\s*)?(?:\*\*)?\s*(why|what|how\s*to\s*test)\s*"
+    r"(?:[(（][^)）]*[)）])?\s*(?:\*\*)?\s*[:：]?\s*(?:\*\*)?\s*$",
+    re.IGNORECASE,
+)
+PLACEHOLDER = "- (AI 초안에 없음 — 직접 채우세요)"
+
+
+@dataclass
+class PullRequest:
+    title: str
+    sections: "dict[str, list[str]]"  # 머리글 → 그 아래 줄들
+    order: "list[str]" = field(default_factory=list)  # 나온 머리글 순서
+    preamble: "list[str]" = field(default_factory=list)  # 머리글 앞에 붙은 잡문
+
+    def render_body(self) -> str:
+        chunks = []
+        for name in PR_SECTIONS:
+            if name in self.sections:
+                lines = "\n".join(self.sections[name]).strip("\n")
+                chunks.append(f"## {name}\n{lines}".rstrip())
+        return "\n\n".join(chunks)
+
+
+def _canonical(header: str) -> str:
+    key = re.sub(r"\s+", " ", header.strip().lower())
+    return {"why": "Why", "what": "What", "how to test": "How to Test"}.get(key, header)
+
+
+def parse_pr(text: str) -> PullRequest:
+    title = ""
+    sections: "dict[str, list[str]]" = {}
+    order: "list[str]" = []
+    preamble: "list[str]" = []
+    current = None
+    for line in clean_text(text).split("\n"):
+        m = HEADER_RE.match(line)
+        if m:
+            current = _canonical(m.group(1))
+            if current not in sections:
+                sections[current] = []
+                order.append(current)
+            continue
+        if current is None:
+            if not title and line.strip():
+                title = strip_title(PR_TITLE_RE.sub("", line))
+            elif line.strip():
+                preamble.append(line)
+            continue
+        sections[current].append(line)
+    return PullRequest(title=title, sections=sections, order=order, preamble=preamble)
+
+
+def check_pr(pr: PullRequest) -> Check:
+    """미션 규칙: 제목 1줄·최대 80자, Why/What/How to Test 머리글 + 각 1개 이상 불릿."""
+    check = Check()
+    if not pr.title:
+        check.errors.append("PR 제목이 비어 있다")
+    elif len(pr.title) > PR_TITLE_MAX:
+        check.errors.append(f"PR 제목이 {len(pr.title)}자다 — 최대 {PR_TITLE_MAX}자")
+    for name in PR_SECTIONS:
+        if name not in pr.sections:
+            check.errors.append(f"`## {name}` 머리글이 없다")
+        elif not any(BULLET_RE.match(ln) for ln in pr.sections[name]):
+            check.errors.append(f"`## {name}` 아래에 불릿(`- `)이 없다")
+    present = [n for n in pr.order if n in PR_SECTIONS]
+    if not check.errors and present != list(PR_SECTIONS):
+        check.warnings.append("머리글 순서가 Why → What → How to Test 가 아니어서 순서를 맞춰 출력합니다")
+    if pr.preamble:
+        check.warnings.append(f"머리글 앞의 잡문 {len(pr.preamble)}줄은 출력에서 뺐습니다")
+    return check
+
+
+def fix_pr(pr: PullRequest) -> PullRequest:
+    """재생성 뒤에도 어기면: 제목 자르기, 불릿 없는 줄은 불릿으로, 빈 칸은 자리표시 불릿."""
+    sections: "dict[str, list[str]]" = {}
+    for name in PR_SECTIONS:
+        lines = [ln for ln in pr.sections.get(name, []) if ln.strip()]
+        if lines and not any(BULLET_RE.match(ln) for ln in lines):
+            lines = [f"- {ln.strip()}" for ln in lines]
+        sections[name] = lines or [PLACEHOLDER]
+    title = cut(pr.title, PR_TITLE_MAX) or "chore: 변경 사항 반영"
+    return PullRequest(title=title, sections=sections, order=list(PR_SECTIONS))

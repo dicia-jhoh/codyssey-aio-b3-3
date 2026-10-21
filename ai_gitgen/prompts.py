@@ -86,6 +86,39 @@ def commit_prompt(
     return Prompt(system=system, user=user)
 
 
+def pr_prompt(
+    changes: GitChanges,
+    diff_text: str,
+    *,
+    types: tuple = DEFAULT_COMMIT_TYPES,
+    style_rules: Optional[List[str]] = None,
+    note: Optional[str] = None,
+) -> Prompt:
+    """PR 제목·본문용 프롬프트 — 본문은 Why / What / How to Test 템플릿을 강제한다."""
+    type_list = "|".join(types)
+    style = "".join(f"- {rule}\n" for rule in (style_rules or []))
+    template = "\n".join(f"## {name}\n- ..." for name in PR_SECTIONS)
+    system = (
+        "너는 Pull Request 설명을 쓰는 도우미다. 주어진 브랜치·git status·diff 만 근거로 쓴다.\n\n"
+        "[출력 형식] 아래 틀 그대로만 출력한다. 설명·인사·코드 블록(```) 금지.\n"
+        f"TITLE: <type>: <요약>\n\n{template}\n\n"
+        "[각 칸에 쓸 것]\n"
+        f"- TITLE: 한 줄, 최대 {PR_TITLE_MAX}자. type 은 {type_list} 중 하나.\n"
+        "- ## Why: 변경 배경·문제 — 왜 이 변경이 필요한가. 불릿 1~3개.\n"
+        "- ## What: 핵심 변경 사항 — 파일·함수 이름을 들어 무엇을 바꿨나. 불릿 2~5개.\n"
+        "- ## How to Test: 리뷰어가 따라 칠 수 있는 확인 방법(명령·기대 결과). 불릿 1~4개.\n"
+        "- 세 머리글(## Why, ## What, ## How to Test)은 영어 그대로, 이 순서로 모두 쓴다. "
+        "각 칸에 `- ` 불릿이 최소 1개 있어야 한다.\n\n"
+        "[문체]\n"
+        "- 한국어로 쓴다. 파일 이름·명령·함수 이름은 원문 그대로 백틱(`)으로 감싼다.\n"
+        f"{style}\n"
+        f"[주의]\n{SAFETY_RULES}"
+    )
+    target = f"{changes.base} 브랜치에 합칠" if changes.base else "합칠"
+    user = f"다음 변경을 {target} PR 의 제목과 본문을 써라.\n\n" + _facts(changes, diff_text, note)
+    return Prompt(system=system, user=user)
+
+
 def retry_prompt(original: Prompt, previous_output: str, problems: List[str]) -> Prompt:
     """형식 검사에 걸렸을 때 딱 한 번 다시 부르는 프롬프트 — 무엇이 틀렸는지 알려 준다."""
     listed = "\n".join(f"- {p}" for p in problems)
