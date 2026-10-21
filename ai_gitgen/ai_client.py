@@ -168,8 +168,18 @@ def describe_http_error(exc: urllib.error.HTTPError) -> str:
     return f"HTTP {code} {reason}{suffix}"
 
 
-def parse_response(payload: Mapping[str, Any], max_tokens: int) -> GenerationResult:
+def parse_response(payload: Any, max_tokens: int) -> GenerationResult:
     """`candidates[0].content.parts[].text` 를 이어 붙인다. 비었으면 이유를 붙여 AIError."""
+    try:
+        return _parse_response(payload, max_tokens)
+    except (AttributeError, TypeError, KeyError, IndexError) as exc:
+        # JSON 은 맞는데 모양이 다르다(null·배열·문자열 등) — 추적 정보 대신 원인 문장으로.
+        raise AIError(f"응답 구조가 예상과 다릅니다({type(exc).__name__}). --model 이 generateContent 모델인지 확인하세요.") from exc
+
+
+def _parse_response(payload: Any, max_tokens: int) -> GenerationResult:
+    if not isinstance(payload, dict):
+        raise TypeError("최상위가 객체가 아님")
     usage = payload.get("usageMetadata") or {}
     candidates = payload.get("candidates") or []
     if not candidates:
