@@ -5,7 +5,7 @@
 만드는 상태:
   main 브랜치      calc.py(add·subtract) 커밋 1개
   feature/divide  ← 지금 여기. calc.py 에 divide 추가(작업 폴더 수정),
-                    settings.py 새로 추가(git add 까지 — 가짜 이메일·가짜 키가 들어 있다)
+                    settings.py 새로 추가(git add 까지 — 가짜 이메일·가짜 키·사내 주소가 들어 있다)
 그래서 commit 은 「수정 1 + 추가 1」, safe-mode 는 「가짜 비밀값 가리기」를 바로 보여 준다.
 OS 마다 다른 셸 명령(echo·touch) 대신 파이썬 하나로 만들어 Windows 에서도 같게 돈다.
 """
@@ -47,6 +47,7 @@ SETTINGS = f'''"""계산기 설정 — 연습용 가짜 값."""
 
 SUPPORT_EMAIL = "help@example.com"
 WEATHER_API_KEY = "{FAKE_KEY}"
+STATS_URL = "https://stats.internal.example.com/v1"
 ROUND_DIGITS = 2
 '''
 

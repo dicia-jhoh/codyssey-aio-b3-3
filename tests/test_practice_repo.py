@@ -29,6 +29,12 @@ class PracticeRepoTest(unittest.TestCase):
             self.assertNotIn(make_practice_repo.FAKE_KEY, safe_prompt)
             self.assertNotIn("help@example.com", safe_prompt)
             self.assertIn("safe-mode: 마스킹 2건 (google_api_key 1, email 1)", safe_err)
+            self.assertIn("stats.internal.example.com", safe_prompt)  # 기본 규칙엔 사내 주소가 없다
+            _, custom_prompt, custom_err = run_cli(
+                ["commit", "--dry-run", "--safe-mode", "--mask-pattern", r"[\w.-]+\.internal\.[\w.-]+"], target, env={}
+            )
+            self.assertNotIn("stats.internal.example.com", custom_prompt)
+            self.assertIn("custom1 1", custom_err)
             _, _, pr_err = run_cli(["pr", "--dry-run"], target, env={})
             self.assertIn("현재 브랜치: feature/divide", pr_err)
 

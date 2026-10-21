@@ -80,12 +80,13 @@ class LimitTest(unittest.TestCase):
         text, total, sent, lines_total, lines_sent = limit(many_files_diff(12, 5), 10, 200)
         self.assertEqual((total, sent, lines_total, lines_sent), (12, 10, 60, 50))
         self.assertNotIn("f10.py", text)
-        self.assertIn("safe-mode: 파일 2개·10줄 생략", text)
+        self.assertIn("safe-mode 상한: 이 뒤 10줄 생략, 통째로 빠진 파일 2개", text)
 
     def test_line_limit_cuts_inside_file(self):
         text, total, sent, lines_total, lines_sent = limit(many_files_diff(3, 100), 10, 200)
         self.assertEqual((sent, lines_sent), (2, 200))
         self.assertEqual(len(text.splitlines()), 201)  # 200줄 + 생략 안내 1줄
+        self.assertTrue(text.endswith("... (safe-mode 상한: 이 뒤 100줄 생략, 통째로 빠진 파일 1개)\n"))
 
     def test_under_limit_untouched(self):
         diff = many_files_diff(2, 3)
