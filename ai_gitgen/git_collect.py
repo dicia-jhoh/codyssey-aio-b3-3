@@ -129,19 +129,27 @@ def ensure_repo_root(cwd: str) -> None:
 
 
 def parse_status(text: str) -> "tuple[Optional[str], List[FileChange]]":
-    """`git status --porcelain=v1 --branch` 출력 → (브랜치, 파일 목록)."""
+    """`git status --porcelain=v1 --branch -z` 출력 → (브랜치, 파일 목록).
+
+    `-z` 를 쓰면 항목이 NUL(\\0)로 나뉘고 경로를 따옴표로 감싸지 않는다. 그래서 이름에
+    ` -> `·빈칸·탭이 있어도 그대로 읽힌다. 이름 변경(R)·복사(C)는 `XY 새이름\\0옛이름\\0` 꼴이다.
+    """
     branch: Optional[str] = None
     files: List[FileChange] = []
-    for line in text.splitlines():
-        if line.startswith("## "):
-            branch = _parse_branch(line[3:])
+    entries = text.split("\0")
+    i = 0
+    while i < len(entries):
+        entry = entries[i]
+        i += 1
+        if entry.startswith("## "):
+            branch = _parse_branch(entry[3:])
             continue
-        if len(line) < 4:
+        if len(entry) < 4:
             continue
-        code, path = line[:2], line[3:]
-        if " -> " in path:  # 이름 변경: "옛 이름 -> 새 이름"
-            path = path.split(" -> ", 1)[1]
-        files.append(FileChange(path=_unquote(path), code=code))
+        code, path = entry[:2], entry[3:]
+        if "R" in code or "C" in code:
+            i += 1  # 다음 항목은 옛 이름 — 건너뛴다
+        files.append(FileChange(path=path, code=code))
     return branch, files
 
 
@@ -153,11 +161,30 @@ def _parse_branch(head: str) -> Optional[str]:
     return head.split("...", 1)[0].strip()
 
 
-def _unquote(path: str) -> str:
-    # 공백·특수문자가 든 이름은 "..." 로 감싸져 나온다.
-    if len(path) >= 2 and path[0] == path[-1] == '"':
-        return path[1:-1].replace('\\"', '"').replace("\\\\", "\\")
-    return path
+_C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+
+def c_unquote(path: str) -> str:
+    """git 이 특수문자 경로를 감싸는 C 따옴표 형식(\"a\\tb\", \\303\\251 같은 8진수)을 푼다."""
+    if not (len(path) >= 2 and path[0] == path[-1] == '"'):
+        return path
+    body, out, i = path[1:-1], bytearray(), 0
+    while i < len(body):
+        ch = body[i]
+        if ch == "\\" and i + 1 < len(body):
+            nxt = body[i + 1]
+            octal = body[i + 1 : i + 4]
+            if len(octal) == 3 and all(c in "01234567" for c in octal):
+                out.append(int(octal, 8))
+                i += 4
+                continue
+            if nxt in _C_ESCAPES:
+                out.append(_C_ESCAPES[nxt])
+                i += 2
+                continue
+        out += ch.encode("utf-8")
+        i += 1
+    return out.decode("utf-8", errors="replace")
 
 
 def collect(
@@ -169,7 +196,7 @@ def collect(
     """status·diff 를 모은다. `base` 를 주면(pr 명령) `<base>...HEAD` 커밋분도 더한다."""
     ensure_repo_root(cwd)
     status = runner(
-        [*GIT_BASE, "status", "--porcelain=v1", "--branch", "--untracked-files=all"], cwd
+        [*GIT_BASE, "status", "--porcelain=v1", "--branch", "--untracked-files=all", "-z"], cwd
     )
     branch, files = parse_status(status)
     staged = runner([*GIT_BASE, "diff", "--cached", *DIFF_FLAGS], cwd)
@@ -189,15 +216,60 @@ def collect(
 
 
 def changed_paths_from_diff(diff: str) -> List[str]:
-    """diff 텍스트의 `diff --git a/x b/x` 머리에서 파일 경로를 순서대로 뽑는다(중복 제거)."""
+    """diff 텍스트에서 바뀐 파일 경로를 순서대로 뽑는다(중복 제거).
+
+    `diff --git a/X b/X` 머리는 X 에 ` b/` 가 들어 있으면 경계가 모호하다. 그래서 파일마다
+    ① `rename to` ② `+++ b/X` ③ `--- a/X`(삭제) ④ 머리의 좌우 대칭 순으로 확인한다.
+    첫 `@@` 뒤(내용 줄)는 보지 않는다 — 내용에 `+++ b/` 로 시작하는 줄이 있어도 속지 않는다.
+    """
     seen: List[str] = []
+    for chunk in _file_chunks(diff):
+        path = _chunk_path(chunk)
+        if path and path not in seen:
+            seen.append(path)
+    return seen
+
+
+def _file_chunks(diff: str) -> List[List[str]]:
+    chunks: List[List[str]] = []
     for line in diff.splitlines():
         if line.startswith("diff --git "):
-            # "diff --git a/<경로> b/<경로>" — 경로에 공백이 있어도 " b/" 뒤가 새 경로다.
-            rest = line[len("diff --git ") :]
-            idx = rest.rfind(" b/")
-            path = rest[idx + 3 :] if idx >= 0 else rest
-            path = _unquote(path)
-            if path not in seen:
-                seen.append(path)
-    return seen
+            chunks.append([line])
+        elif chunks:
+            chunks[-1].append(line)
+    return chunks
+
+
+def _side(raw: str, prefix: str) -> Optional[str]:
+    raw = c_unquote(raw.rstrip("\t"))  # 빈칸 든 경로 뒤에 git 이 탭을 붙인다
+    if raw == "/dev/null":
+        return None
+    return raw[len(prefix) :] if raw.startswith(prefix) else raw
+
+
+def _chunk_path(chunk: List[str]) -> Optional[str]:
+    new = old = None
+    for line in chunk[1:]:
+        if line.startswith("@@"):
+            break
+        if line.startswith("rename to "):
+            return c_unquote(line[len("rename to ") :])
+        if line.startswith("+++ "):
+            new = _side(line[4:], "b/")
+        elif line.startswith("--- "):
+            old = _side(line[4:], "a/")
+    if new or old:
+        return new or old
+    return _header_path(chunk[0][len("diff --git ") :])
+
+
+def _header_path(rest: str) -> str:
+    """`a/X b/X`(이름 변경이 아니면 좌우가 같다)에서 X 를 길이로 잘라 낸다."""
+    if rest.startswith('"'):
+        end = rest.find('" ', 1)
+        return _side(rest[: end + 1], "a/") or rest if end > 0 else rest
+    n = (len(rest) - len("a/ b/")) // 2
+    if n > 0 and rest[2 : 2 + n] == rest[-n:] and rest[2 + n : 2 + n + 3] == " b/":
+        return rest[-n:]
+    idx = rest.rfind(" b/")
+    return rest[idx + 3 :] if idx >= 0 else rest
