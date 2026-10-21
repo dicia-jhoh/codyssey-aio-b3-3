@@ -152,7 +152,7 @@ def cut(text: str, limit: int) -> str:
 
 def fix_commit(msg: CommitMessage, changed_paths: Sequence[str], types: Sequence[str] = ()) -> CommitMessage:
     """재생성 뒤에도 규칙을 어기면 마지막으로 강제로 맞춘다."""
-    title = cut(fix_type(msg.title, types), COMMIT_TITLE_MAX) or fallback_title(types)
+    title = cut(fix_type(msg.title, types) or fallback_title(types), COMMIT_TITLE_MAX)
     body = msg.body
     if body and not any(BULLET_RE.match(ln) for ln in body.split("\n")):
         if not _mentions_file(body, changed_paths):
@@ -259,5 +259,5 @@ def fix_pr(pr: PullRequest, types: Sequence[str] = ()) -> PullRequest:
         if lines and not any(BULLET_RE.match(ln) for ln in lines):
             lines = [f"- {ln.strip()}" for ln in lines]
         sections[name] = lines or [PLACEHOLDER]
-    title = cut(fix_type(pr.title, types), PR_TITLE_MAX) or fallback_title(types)
+    title = cut(fix_type(pr.title, types) or fallback_title(types), PR_TITLE_MAX)
     return PullRequest(title=title, sections=sections, order=list(PR_SECTIONS))
