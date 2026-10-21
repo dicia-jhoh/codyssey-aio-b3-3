@@ -1,0 +1,22 @@
+{
+  "$comment": "팀 컨벤션 — 경남 기초 미션 저장소들의 커밋 이력(Feat:/Fix:/Docs: + 한국어 요약)을 분석해 정했다. README 「보너스 2」 참고",
+  "convention": {
+    "commit_types": ["Feat", "Fix", "Refactor", "Test", "Docs", "Chore"],
+    "rules": [
+      "제목은 `<타입>: <한국어 요약>` — 타입 첫 글자는 대문자, 콜론 뒤 한 칸",
+      "여러 항목을 한 제목에 담을 때는 가운뎃점(·)으로 잇는다(예: `옵션·범위 검사 추가`)",
+      "본문 불릿은 「무엇을 바꿨나 — 왜」 한 줄로 쓴다"
+    ],
+    "pr_checklist": [
+      "`python3 -m unittest discover -s tests -t .` 통과",
+      "README 출력 예시를 실제 실행 결과로 갱신",
+      "diff 에 키·개인정보가 없는지 확인(필요하면 --safe-mode)"
+    ]
+  },
+  "safe_mode": {
+    "enabled": false,
+    "max_files": 10,
+    "max_lines": 200,
+    "mask_patterns": []
+  }
+}
