@@ -69,7 +69,8 @@ def parse(data: Any, path: Optional[str] = None) -> Config:
     cfg = Config(path=path)
     cfg.warnings += _unknown(data, KNOWN_TOP, "최상위")
 
-    conv = data.get("convention") or {}
+    # `or {}` 로 받으면 `"convention": []`·`false` 가 조용히 빈 설정이 된다(OCR 2차) — 키가 없을 때만 기본값.
+    conv = data.get("convention", {})
     if not isinstance(conv, dict):
         raise ConfigError("convention 은 객체여야 합니다")
     cfg.warnings += _unknown(conv, KNOWN_CONVENTION, "convention")
@@ -83,7 +84,7 @@ def parse(data: Any, path: Optional[str] = None) -> Config:
     if "pr_checklist" in conv:
         cfg.convention.pr_checklist = _str_list(conv["pr_checklist"], "convention.pr_checklist")
 
-    safe = data.get("safe_mode") or {}
+    safe = data.get("safe_mode", {})
     if not isinstance(safe, dict):
         raise ConfigError("safe_mode 는 객체여야 합니다")
     cfg.warnings += _unknown(safe, KNOWN_SAFE, "safe_mode")
@@ -110,6 +111,8 @@ def load(cwd: str, explicit: Optional[str] = None) -> Config:
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"{os.path.basename(path)} 이 UTF-8 글자가 아닙니다 — UTF-8 로 저장하세요") from exc
     except json.JSONDecodeError as exc:
         raise ConfigError(f"{os.path.basename(path)} {exc.lineno}행 {exc.colno}열 JSON 형식 오류: {exc.msg}") from exc
     except OSError as exc:
