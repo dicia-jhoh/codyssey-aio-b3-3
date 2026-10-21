@@ -110,7 +110,7 @@ AI/SW 기초 · 클라우드와 AI API
    ```
    👀 이렇게 나오면 성공이다(첫 줄의 경로는 사람마다 다르다 — 여기서는 앞부분을 `…` 로 줄였다).
    ```text
-   [DONE] 연습 저장소를 만들었습니다: …/run/ai-gitgen-practice
+   [DONE] 연습 저장소를 만들었습니다: …/ai-gitgen-practice
           브랜치 feature/divide · calc.py 수정 · settings.py 추가(스테이지됨)
    다음 명령:
      cd ../ai-gitgen-practice
@@ -414,7 +414,7 @@ feat: 커밋 메시지 초안 생성 및 검증 기능 추가
 - ai_gitgen/cli.py 및 관련 모듈에 커밋 메시지 생성 파이프라인 구현
 - ai_gitgen/generate.py 및 ai_gitgen/validate.py 추가
 ```
-접두사만 이 저장소 규칙(`Feat:`)으로 고쳐 커밋 `2b67be3` 으로 썼다. 같은 방식으로 `feature/pr-cmd` 에서 `pr` 을 돌렸을 때는 How to Test 에
+접두사를 이 저장소 규칙(`Feat:`)으로 고치고 출처 메모 불릿 한 줄을 더해 커밋 `2b67be3` 으로 썼다. 같은 방식으로 `feature/pr-cmd` 에서 `pr` 을 돌렸을 때는 How to Test 에
 **존재하지 않는 명령** `python3 -m ai_gitgen pr` 을 적어 왔다 — AI 초안을 그대로 믿으면 안 되는 실제 예다.
 
 ## 🔀 4. Pull Request 제목/본문 자동 생성
@@ -677,7 +677,7 @@ import subprocess · import sys · import urllib.error · import urllib.request
 
 ### 보너스 1 — 실제 리포지토리에 적용해 PR 1건 ⏳
 **안 함(GitHub 단계에서).** 이번 단계는 push·원격 저장소 작업을 하지 않는 조건이라 실제 PR 을 만들 수 없다.
-대신 이 저장소 자신에게 도구를 적용했다 — 커밋 `2b67be3` 의 메시지는 `commit --staged` 초안을 접두사만 고쳐 썼고, `feature/pr-cmd` 의 PR 초안에서 지어낸 명령을 찾아냈다([3절](#-3-커밋-메시지-자동-생성)).
+대신 이 저장소 자신에게 도구를 적용했다 — 커밋 `2b67be3` 의 메시지는 `commit --staged` 초안에서 접두사를 고치고 출처 메모 한 줄을 더해 썼고, `feature/pr-cmd` 의 PR 초안에서 지어낸 명령을 찾아냈다([3절](#-3-커밋-메시지-자동-생성)).
 
 ### 보너스 2 — 커밋/PR 템플릿 커스터마이징(팀 컨벤션)
 > 🧒 우리 반 쪽지 규칙(「제목 첫 글자는 대문자」 같은 것)을 파일에 적어 두면, AI 에게도 그 규칙을 알려 주고 검사관도 그 규칙으로 검사한다.
