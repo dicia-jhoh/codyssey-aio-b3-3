@@ -63,6 +63,11 @@ def write(path: str, text: str) -> None:
         f.write(text)
 
 
+def _quote(path: str) -> str:
+    """빈칸이 든 경로는 큰따옴표로 감싼다 — bash·zsh·PowerShell·cmd 모두 같은 뜻으로 읽는다."""
+    return f'"{path}"' if any(c.isspace() for c in path) else path
+
+
 def main(argv: "list[str]") -> int:
     if len(argv) != 1:
         print("사용법: python3 examples/make_practice_repo.py <만들 폴더>", file=sys.stderr)
@@ -89,8 +94,8 @@ def main(argv: "list[str]") -> int:
     print(f"[DONE] 연습 저장소를 만들었습니다: {target}")
     print("       브랜치 feature/divide · calc.py 수정 · settings.py 추가(스테이지됨)")
     print("다음 명령:")
-    print(f"  cd {os.path.relpath(target)}")
-    print(f"  python3 {tool} commit")
+    print(f"  cd {_quote(os.path.relpath(target))}")
+    print(f"  python3 {_quote(tool)} commit")
     return 0
 
 
